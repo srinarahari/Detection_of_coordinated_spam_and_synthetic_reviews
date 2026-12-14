@@ -1,0 +1,6 @@
+{
+  "name": "FedReview Guard",
+  "description": "Federated detection of coordinated spam and synthetic reviews with explainable graph signals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
