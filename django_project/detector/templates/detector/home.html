@@ -1,0 +1,41 @@
+{% extends 'detector/base.html' %}
+
+{% block title %}Overview | FedReview Guard{% endblock %}
+
+{% block content %}
+<div class="card">
+    <p style="font-size:0.8rem; color:#0f766e; font-weight:600; margin-top:0;">Federated Review Integrity Workbench</p>
+    <h1 style="margin-top:0.25rem;">Federated Detection of Coordinated Spam and Synthetic Reviews with Explainable Graph Signals</h1>
+    <p style="color:#475569; max-width:740px;">
+        This Django + SQLite application analyzes Yelp-formatted review datasets across isolated store nodes without pooling raw user text centrally. It combines TF-IDF text similarity, bipartite reviewer–product burst graphs, Federated Averaging (FedAvg), and explainable Logistic Regression attributions.
+    </p>
+    <div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-top:1.25rem;">
+        {% if user.is_authenticated %}
+            <a href="{% url 'detector:analyze' %}" class="btn btn-primary">Analyze Yelp CSV Batch</a>
+        {% else %}
+            <a href="{% url 'detector:register' %}" class="btn btn-primary">Register Analyst Account</a>
+            <a href="{% url 'detector:login' %}" class="btn btn-secondary">Analyst Sign In</a>
+        {% endif %}
+        <a href="{% url 'detector:documentation' %}" class="btn btn-secondary">Read Architecture &amp; Assumptions</a>
+    </div>
+</div>
+
+<div class="grid-4">
+    <div class="card">
+        <h3>1. Isolated Store Nodes</h3>
+        <p style="font-size:0.9rem; color:#475569;">Reviews are partitioned by <span class="mono">store_node</span>. Each store updates local weights on its own data and shares only parameter vectors via FedAvg.</p>
+    </div>
+    <div class="card">
+        <h3>2. Coordinated Burst Graph</h3>
+        <p style="font-size:0.9rem; color:#475569;">Constructs a reviewer–product network to detect synchronized 30-minute bursts and co-review clusters using Breadth-First Search.</p>
+    </div>
+    <div class="card">
+        <h3>3. Synthetic Text Cues</h3>
+        <p style="font-size:0.9rem; color:#475569;">Computes TF-IDF cosine similarity across reviews alongside lexical diversity and generic template phrase hits.</p>
+    </div>
+    <div class="card">
+        <h3>4. Explainable Signals</h3>
+        <p style="font-size:0.9rem; color:#475569;">Every flagged review includes plain-English explanations and exact feature weight contributions saved in SQLite.</p>
+    </div>
+</div>
+{% endblock %}

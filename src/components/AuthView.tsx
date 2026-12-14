@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyRound, Shield, UserPlus } from 'lucide-react';
 import type { AuthBootstrapStatus, AuthUser } from '../types';
 
 interface AuthViewProps {
   bootstrapStatus: AuthBootstrapStatus;
+  initialTab?: 'login' | 'register' | 'admin';
+  notice?: string | null;
   onAuthenticated: (token: string, user: AuthUser) => void;
   onRefreshBootstrap: () => Promise<void>;
 }
@@ -12,15 +14,22 @@ type AuthTab = 'login' | 'register' | 'admin';
 
 export function AuthView({
   bootstrapStatus,
+  initialTab = 'login',
+  notice = null,
   onAuthenticated,
   onRefreshBootstrap,
 }: AuthViewProps) {
-  const [tab, setTab] = useState<AuthTab>('login');
+  const [tab, setTab] = useState<AuthTab>(initialTab);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setTab(initialTab);
+    setError(null);
+  }, [initialTab]);
 
   const isFirstRunAdminClaim =
     tab === 'admin' && !bootstrapStatus.envAdminConfigured && !bootstrapStatus.adminClaimed;
@@ -143,6 +152,12 @@ export function AuthView({
             Admin Access
           </button>
         </div>
+
+        {notice && (
+          <div className="p-3.5 bg-teal-50 border border-teal-200 rounded-lg text-sm text-teal-900">
+            {notice}
+          </div>
+        )}
 
         {error && (
           <div

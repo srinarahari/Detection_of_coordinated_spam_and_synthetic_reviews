@@ -1,11 +1,23 @@
 import 'dotenv/config';
+import dns from 'node:dns/promises';
 import express from 'express';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { runFederatedDetection, scoreCandidateAgainstBatch } from './server/algorithms.ts';
 import {
+  buildAssistantContextSummary,
+  classifyAssistantError,
+  inspectCsvForAssistant,
+  streamAssistantReply,
+  type AttachedCsvInput,
+  type ChatTurnInput,
+  type CsvInspectionSummary,
+} from './server/assistant.ts';
+import {
   type AuthenticatedRequest,
+  type AuthUser,
   hasClaimedAdminAccount,
   hashPassword,
   isEnvAdminPasscodeSet,
@@ -14,10 +26,202 @@ import {
   signSessionToken,
   verifyEnvAdminPasscode,
   verifyPassword,
+  verifySessionToken,
 } from './server/auth.ts';
 import { validateAndParseYelpCsv } from './server/csvParser.ts';
 import { db } from './server/db.ts';
-import { SAMPLE_YELP_CSV } from './server/sampleYelpData.ts';
+import { SAMPLE_DATASETS, SAMPLE_YELP_CSV, getSampleDataset } from './server/sampleYelpData.ts';
+
+const MAX_REMOTE_CSV_BYTES = 5_000_000;
+const REMOTE_FETCH_TIMEOUT_MS = 8_000;
+
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const parts = ip.split('.').map((part) => Number(part));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b, c] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // Carrier-grade NAT
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // Private 172.16.0.0/12
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true; // Private 192.168.0.0/16
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true; // Multicast & reserved
+  return false;
+}
+
+function isPrivateOrReservedIp(rawIp: string): boolean {
+  let ip = rawIp.trim().toLowerCase();
+  if (ip.startsWith('[') && ip.endsWith(']')) {
+    ip = ip.slice(1, -1);
+  }
+  const zoneIdx = ip.indexOf('%');
+  if (zoneIdx !== -1) {
+    ip = ip.slice(0, zoneIdx);
+  }
+  if (ip.startsWith('::ffff:')) {
+    const mapped = ip.slice('::ffff:'.length);
+    if (net.isIPv4(mapped)) {
+      return isPrivateOrReservedIpv4(mapped);
+    }
+  }
+  if (net.isIPv4(ip)) {
+    return isPrivateOrReservedIpv4(ip);
+  }
+  if (net.isIPv6(ip)) {
+    if (ip === '::' || ip === '::1') return true;
+    if (ip.startsWith('fc') || ip.startsWith('fd')) return true; // Unique local fc00::/7
+    if (/^fe[89ab]/.test(ip)) return true; // Link-local fe80::/10
+    if (ip.startsWith('ff')) return true; // Multicast
+    if (ip.startsWith('2001:db8:')) return true; // Documentation
+    return false;
+  }
+  return true;
+}
+
+async function validatePublicHttpsCsvUrl(rawUrl: string): Promise<URL> {
+  if (!rawUrl || rawUrl.length > 2048) {
+    throw new Error('Please enter a valid HTTPS CSV URL (up to 2,048 characters).');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('Invalid URL format. Please include https:// at the start.');
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Only public HTTPS URLs (https://...) are permitted for online CSV import.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('URLs containing embedded usernames or passwords are not permitted.');
+  }
+
+  const hostname = parsed.hostname.trim().toLowerCase();
+  if (
+    !hostname ||
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal') ||
+    hostname.endsWith('.arpa')
+  ) {
+    throw new Error('Local or internal hostnames are not permitted.');
+  }
+
+  const normalizedHost =
+    hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
+  if (net.isIP(normalizedHost)) {
+    if (isPrivateOrReservedIp(normalizedHost)) {
+      throw new Error('Private, loopback, or reserved IP addresses are not permitted.');
+    }
+    return parsed;
+  }
+
+  let records: Array<{ address: string }>;
+  try {
+    records = await dns.lookup(hostname, { all: true });
+  } catch {
+    throw new Error('Could not resolve that domain name. Check the URL and try again.');
+  }
+
+  if (!records || records.length === 0) {
+    throw new Error('Could not resolve that domain name.');
+  }
+  for (const record of records) {
+    if (isPrivateOrReservedIp(record.address)) {
+      throw new Error('That domain resolves to a restricted private or internal network address.');
+    }
+  }
+
+  return parsed;
+}
+
+async function fetchPublicCsvText(url: URL): Promise<string> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REMOTE_FETCH_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url.toString(), {
+      method: 'GET',
+      redirect: 'error',
+      signal: controller.signal,
+      headers: {
+        Accept: 'text/csv,text/plain;q=0.9,*/*;q=0.5',
+        'User-Agent': 'FedReviewGuard-CSV-Importer/1.0',
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Remote server returned HTTP ${response.status}.`);
+    }
+
+    const contentLengthHeader = response.headers.get('content-length');
+    if (contentLengthHeader) {
+      const expectedBytes = Number(contentLengthHeader);
+      if (Number.isFinite(expectedBytes) && expectedBytes > MAX_REMOTE_CSV_BYTES) {
+        throw new Error('Remote CSV exceeds the 5 MB download limit.');
+      }
+    }
+
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+    if (contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
+      throw new Error(
+        'That link points to an HTML webpage instead of a raw CSV file. Use a direct raw CSV link.'
+      );
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error('Remote server returned an empty response body.');
+    }
+
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_REMOTE_CSV_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new Error('Remote CSV exceeds the 5 MB download limit.');
+      }
+      chunks.push(value);
+    }
+
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    const text = new TextDecoder('utf-8').decode(merged).replace(/^\uFEFF/, '');
+    const trimmedHead = text.trimStart().slice(0, 64).toLowerCase();
+    if (trimmedHead.startsWith('<!doctype') || trimmedHead.startsWith('<html')) {
+      throw new Error(
+        'That link returned an HTML page rather than raw CSV text. Use a direct raw CSV URL.'
+      );
+    }
+    return text;
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') {
+      throw new Error('Timed out waiting for the remote CSV server (8s limit).');
+    }
+    if (err instanceof TypeError) {
+      throw new Error('Could not fetch that URL (redirects and unreachable hosts are blocked).');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -32,14 +236,89 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.get('/api/sample-csv', (_req, res) => {
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="yelp_federated_demo.csv"');
-    res.send(SAMPLE_YELP_CSV);
+  app.get('/api/sample-datasets', (_req, res) => {
+    res.json({
+      datasets: SAMPLE_DATASETS.map(({ csvText: _csv, ...meta }) => meta),
+    });
   });
 
-  app.get('/api/sample-csv-preview', (_req, res) => {
-    res.json({ csvText: SAMPLE_YELP_CSV });
+  app.get('/api/sample-csv', (req, res) => {
+    const datasetId = typeof req.query.dataset === 'string' ? req.query.dataset : undefined;
+    const ds = getSampleDataset(datasetId);
+    const safeFileName = ds.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+    res.send(ds.csvText);
+  });
+
+  app.get('/api/sample-csv-preview', (req, res) => {
+    const datasetId = typeof req.query.dataset === 'string' ? req.query.dataset : undefined;
+    const ds = getSampleDataset(datasetId);
+    res.json({
+      csvText: ds.csvText,
+      dataset: {
+        id: ds.id,
+        name: ds.name,
+        category: ds.category,
+        description: ds.description,
+        rowCount: ds.rowCount,
+        nodeCount: ds.nodeCount,
+        fileName: ds.fileName,
+      },
+    });
+  });
+
+  app.post('/api/fetch-csv-url', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const body = req.body as { url?: unknown };
+    const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
+
+    let validatedUrl: URL;
+    try {
+      validatedUrl = await validatePublicHttpsCsvUrl(rawUrl);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid CSV URL.',
+      });
+      return;
+    }
+
+    let csvText: string;
+    try {
+      csvText = await fetchPublicCsvText(validatedUrl);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to fetch CSV from URL.';
+      const status = msg.includes('5 MB') ? 413 : 400;
+      res.status(status).json({ error: msg });
+      return;
+    }
+
+    const parsed = validateAndParseYelpCsv(csvText);
+    if (!parsed.ok) {
+      res.status(400).json({
+        error: 'The downloaded CSV does not match the required review schema.',
+        details: parsed.errors,
+      });
+      return;
+    }
+
+    const baseName = path.posix.basename(validatedUrl.pathname) || 'online_reviews.csv';
+    const fileName = baseName.toLowerCase().endsWith('.csv') ? baseName : `${baseName}.csv`;
+
+    res.json({
+      ok: true,
+      fileName: fileName.slice(0, 120),
+      csvText,
+      rowCount: parsed.rows.length,
+    });
+  });
+
+  app.get('/api/download-django-zip', (_req, res) => {
+    const zipPath = path.resolve(process.cwd(), 'data', 'fedreview_guard_django.zip');
+    if (!fs.existsSync(zipPath)) {
+      res.status(404).json({ error: 'Django project archive not found.' });
+      return;
+    }
+    res.download(zipPath, 'fedreview_guard_django.zip');
   });
 
   // Auth status (exposes only boolean bootstrap flags, never secrets)
@@ -270,7 +549,12 @@ async function startServer() {
 
     const titleRaw = typeof body.title === 'string' ? body.title.trim() : '';
     const title = titleRaw.length > 0 ? titleRaw.slice(0, 120) : 'Untitled Review Batch';
-    const sourceType = body.sourceType === 'demo_yelp' ? 'demo_yelp' : 'csv_upload';
+    const sourceType =
+      body.sourceType === 'demo_yelp'
+        ? 'demo_yelp'
+        : body.sourceType === 'url_import'
+          ? 'url_import'
+          : 'csv_upload';
     const csvText =
       sourceType === 'demo_yelp' && typeof body.csvText !== 'string'
         ? SAMPLE_YELP_CSV
@@ -716,6 +1000,226 @@ async function startServer() {
       .all();
 
     res.json({ totals, users, batches });
+  });
+
+  // Admin: promote or demote user role (cannot demote self)
+  app.patch('/api/admin/users/:id/role', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
+    const targetId = Number(req.params.id);
+    if (!Number.isInteger(targetId) || targetId <= 0) {
+      res.status(400).json({ error: 'Invalid user ID.' });
+      return;
+    }
+
+    const body = req.body as { role?: unknown };
+    const nextRole = body.role === 'admin' ? 'admin' : body.role === 'analyst' ? 'analyst' : null;
+    if (!nextRole) {
+      res.status(400).json({ error: 'Role must be "analyst" or "admin".' });
+      return;
+    }
+
+    if (targetId === req.user!.id && nextRole !== 'admin') {
+      res.status(400).json({ error: 'You cannot remove your own administrator role.' });
+      return;
+    }
+
+    const target = db.prepare('SELECT id, username, role FROM users WHERE id = ?').get(targetId) as
+      | { id: number; username: string; role: 'analyst' | 'admin' }
+      | undefined;
+
+    if (!target) {
+      res.status(404).json({ error: 'User account not found.' });
+      return;
+    }
+
+    db.prepare('UPDATE users SET role = ? WHERE id = ?').run(nextRole, targetId);
+    res.json({ updated: true, id: targetId, role: nextRole });
+  });
+
+  // Quick in-memory CSV inspection for the AI Assistant drawer (works signed in or signed out)
+  app.post('/api/assistant/inspect-csv', (req, res) => {
+    const body = req.body as { fileName?: unknown; csvText?: unknown };
+    const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : 'uploaded.csv';
+    const csvText = typeof body.csvText === 'string' ? body.csvText : '';
+    if (!csvText.trim()) {
+      res.status(400).json({ error: 'Attached CSV file is empty.' });
+      return;
+    }
+    const { summary } = inspectCsvForAssistant(fileName, csvText);
+    res.json({ inspection: summary });
+  });
+
+  // Streaming Free Public AI assistant endpoint (uses History + compact CSV summary, never sends whole CSV to AI)
+  app.post('/api/assistant/chat', async (req, res) => {
+    const body = req.body as {
+      message?: unknown;
+      history?: unknown;
+      batchId?: unknown;
+      batchIds?: unknown;
+      focusedReviewId?: unknown;
+      highThreshold?: unknown;
+      attachedCsv?: unknown;
+      attachedCsvSummary?: unknown;
+      simpleMode?: unknown;
+    };
+
+    const message = typeof body.message === 'string' ? body.message.trim() : '';
+    if (!message || message.length > 4000) {
+      res.status(400).json({ error: 'Please enter a message between 1 and 4,000 characters.' });
+      return;
+    }
+
+    const history: ChatTurnInput[] = [];
+    if (Array.isArray(body.history)) {
+      for (const item of body.history.slice(-16)) {
+        if (
+          item &&
+          typeof item === 'object' &&
+          ((item as { role?: unknown }).role === 'user' ||
+            (item as { role?: unknown }).role === 'model') &&
+          typeof (item as { text?: unknown }).text === 'string'
+        ) {
+          history.push({
+            role: (item as { role: 'user' | 'model' }).role,
+            text: ((item as { text: string }).text || '').slice(0, 4000),
+          });
+        }
+      }
+    }
+
+    let currentUser: AuthUser | null = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const decoded = verifySessionToken(authHeader.slice('Bearer '.length).trim());
+      if (decoded) {
+        const row = db
+          .prepare('SELECT id, username, display_name, role FROM users WHERE id = ?')
+          .get(decoded.id) as
+          | { id: number; username: string; display_name: string; role: 'analyst' | 'admin' }
+          | undefined;
+        if (row) {
+          currentUser = {
+            id: row.id,
+            username: row.username,
+            displayName: row.display_name,
+            role: row.role,
+          };
+        }
+      }
+    }
+
+    const batchIds: number[] = [];
+    if (Array.isArray(body.batchIds)) {
+      for (const rawId of body.batchIds) {
+        if (typeof rawId === 'number' && Number.isInteger(rawId) && rawId > 0) {
+          batchIds.push(rawId);
+        }
+      }
+    }
+    if (typeof body.batchId === 'number' && Number.isInteger(body.batchId) && body.batchId > 0) {
+      batchIds.push(body.batchId);
+    }
+
+    const focusedReviewId =
+      typeof body.focusedReviewId === 'string' && body.focusedReviewId.trim().length > 0
+        ? body.focusedReviewId.trim().slice(0, 64)
+        : undefined;
+    const highThreshold =
+      typeof body.highThreshold === 'number' && Number.isFinite(body.highThreshold)
+        ? body.highThreshold
+        : undefined;
+
+    let attachedCsvSummary: CsvInspectionSummary | undefined;
+    if (
+      body.attachedCsvSummary &&
+      typeof body.attachedCsvSummary === 'object' &&
+      typeof (body.attachedCsvSummary as { fileName?: unknown }).fileName === 'string' &&
+      typeof (body.attachedCsvSummary as { valid?: unknown }).valid === 'boolean'
+    ) {
+      const s = body.attachedCsvSummary as CsvInspectionSummary;
+      attachedCsvSummary = {
+        fileName: String(s.fileName).slice(0, 140),
+        valid: Boolean(s.valid),
+        rowCount: Number(s.rowCount) || 0,
+        nodeCount: Number(s.nodeCount) || 0,
+        flaggedCount: Number(s.flaggedCount) || 0,
+        mediumCount: Number(s.mediumCount) || 0,
+        lowCount: Number(s.lowCount) || 0,
+        clusterCount: Number(s.clusterCount) || 0,
+        errors: Array.isArray(s.errors) ? s.errors.slice(0, 6).map(String) : [],
+        stores: Array.isArray(s.stores) ? s.stores.slice(0, 6) : [],
+        topFlagged: Array.isArray(s.topFlagged) ? s.topFlagged.slice(0, 5) : [],
+      };
+    }
+
+    let attachedCsv: AttachedCsvInput | undefined;
+    if (
+      !attachedCsvSummary &&
+      body.attachedCsv &&
+      typeof body.attachedCsv === 'object' &&
+      typeof (body.attachedCsv as { csvText?: unknown }).csvText === 'string'
+    ) {
+      const rawName = (body.attachedCsv as { fileName?: unknown }).fileName;
+      attachedCsv = {
+        fileName: typeof rawName === 'string' && rawName.trim() ? rawName.trim() : 'uploaded.csv',
+        csvText: (body.attachedCsv as { csvText: string }).csvText,
+      };
+    }
+
+    const simpleMode = body.simpleMode !== false;
+
+    const contextResult = buildAssistantContextSummary(currentUser, {
+      batchIds,
+      focusedReviewId,
+      highThreshold,
+      attachedCsv,
+      attachedCsvSummary,
+      simpleMode,
+    });
+
+    if (contextResult.error) {
+      res.status(contextResult.error.status).json({ error: contextResult.error.message });
+      return;
+    }
+
+    let sseStarted = false;
+    try {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+      sseStarted = true;
+
+      await streamAssistantReply({
+        history,
+        message,
+        contextSummary: contextResult.summary,
+        simpleMode,
+        onChunk: (chunk) => {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ chunk })}\n\n`);
+          }
+        },
+      });
+
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+        res.end();
+      }
+    } catch (err) {
+      const mapped = classifyAssistantError(err);
+      const statusOverride =
+        typeof (err as { status?: unknown })?.status === 'number'
+          ? (err as { status: number }).status
+          : mapped.status;
+      const errorMessage = mapped.message;
+
+      if (!sseStarted && !res.headersSent) {
+        res.status(statusOverride).json({ error: errorMessage });
+      } else if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify({ error: errorMessage })}\n\n`);
+        res.end();
+      }
+    }
   });
 
   app.use(

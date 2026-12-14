@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { AnalyzeView } from './components/AnalyzeView';
 import { AuthView } from './components/AuthView';
+import { ChatbotAssistant } from './components/ChatbotAssistant';
 import { DocumentationView } from './components/DocumentationView';
 import { HistoryView } from './components/HistoryView';
 import { OverviewPage } from './components/OverviewPage';
@@ -21,6 +22,12 @@ export default function App() {
   const [activeBatch, setActiveBatch] = useState<DetectionBatchResult | null>(null);
   const [loadingBatch, setLoadingBatch] = useState(false);
   const [batchError, setBatchError] = useState<string | null>(null);
+  const [authTabIntent, setAuthTabIntent] = useState<'login' | 'register' | 'admin'>('login');
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [pendingAssistantPrompt, setPendingAssistantPrompt] = useState<string | null>(null);
+  const [focusedReviewId, setFocusedReviewId] = useState<string | null>(null);
+  const [activeHighThreshold, setActiveHighThreshold] = useState<number>(0.68);
 
   const fetchBootstrapStatus = useCallback(async () => {
     try {
@@ -42,6 +49,7 @@ export default function App() {
     setToken(newToken);
     setUser(newUser);
     setBatchError(null);
+    setAuthNotice(null);
     if (newUser.role === 'admin') {
       setActiveTab('admin');
     } else {
@@ -53,8 +61,20 @@ export default function App() {
     setToken(null);
     setUser(null);
     setActiveBatch(null);
+    setFocusedReviewId(null);
+    setActiveHighThreshold(0.68);
     setBatchError(null);
+    setAuthNotice(null);
+    setAuthTabIntent('login');
     setActiveTab('overview');
+  }
+
+  function handleOpenAssistantPrompt(prompt: string, reviewId?: string) {
+    if (reviewId) {
+      setFocusedReviewId(reviewId);
+    }
+    setPendingAssistantPrompt(prompt);
+    setAssistantOpen(true);
   }
 
   async function handleOpenBatch(batchId: number) {
@@ -74,6 +94,8 @@ export default function App() {
         return;
       }
       setActiveBatch(data);
+      setFocusedReviewId(data.reviews[0]?.reviewId ?? null);
+      setActiveHighThreshold(0.68);
       setActiveTab('results');
     } catch {
       setBatchError('Network error while loading saved batch.');
@@ -84,13 +106,26 @@ export default function App() {
 
   function navigateWithAuthCheck(target: ActiveTab) {
     setBatchError(null);
-    if ((target === 'analyze' || target === 'history' || target === 'admin') && !user) {
-      setActiveTab('auth');
-      return;
+    if (target === 'admin') {
+      if (!user) {
+        setAuthTabIntent('admin');
+        setAuthNotice(null);
+        setActiveTab('auth');
+        return;
+      }
+      if (user.role !== 'admin') {
+        setAuthTabIntent('admin');
+        setAuthNotice(
+          `Signed in as Analyst (${user.username}). Sign in with an Administrator account or claim the initial Administrator account below to open the Admin Console.`
+        );
+        setActiveTab('auth');
+        return;
+      }
     }
-    if (target === 'admin' && user?.role !== 'admin') {
-      setBatchError('Administrator account required to access the Admin Console.');
-      setActiveTab('overview');
+    if ((target === 'analyze' || target === 'history') && !user) {
+      setAuthTabIntent('login');
+      setAuthNotice(null);
+      setActiveTab('auth');
       return;
     }
     setActiveTab(target);
@@ -170,7 +205,11 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={() => setActiveTab('auth')}
+                onClick={() => {
+                  setAuthTabIntent('login');
+                  setAuthNotice(null);
+                  setActiveTab('auth');
+                }}
                 className="px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Sign In
@@ -224,6 +263,8 @@ export default function App() {
         ) : activeTab === 'auth' ? (
           <AuthView
             bootstrapStatus={bootstrapStatus}
+            initialTab={authTabIntent}
+            notice={authNotice}
             onAuthenticated={handleAuthenticated}
             onRefreshBootstrap={fetchBootstrapStatus}
           />
@@ -232,14 +273,20 @@ export default function App() {
             token={token}
             onAnalysisComplete={(result) => {
               setActiveBatch(result);
+              setFocusedReviewId(result.reviews[0]?.reviewId ?? null);
+              setActiveHighThreshold(0.68);
               setActiveTab('results');
             }}
           />
         ) : activeTab === 'results' && activeBatch && token ? (
           <ResultsView
+            key={activeBatch.batchId}
             batch={activeBatch}
             token={token}
             onNewAnalysis={() => setActiveTab('analyze')}
+            onFocusedReviewChange={setFocusedReviewId}
+            onThresholdChange={setActiveHighThreshold}
+            onAskAssistant={handleOpenAssistantPrompt}
           />
         ) : activeTab === 'history' && token ? (
           <HistoryView
@@ -248,12 +295,14 @@ export default function App() {
             onGoAnalyze={() => setActiveTab('analyze')}
           />
         ) : activeTab === 'admin' && token && user?.role === 'admin' ? (
-          <AdminView token={token} onInspectBatch={handleOpenBatch} />
+          <AdminView token={token} currentUserId={user.id} onInspectBatch={handleOpenBatch} />
         ) : activeTab === 'docs' ? (
           <DocumentationView />
         ) : (
           <AuthView
             bootstrapStatus={bootstrapStatus}
+            initialTab={authTabIntent}
+            notice={authNotice}
             onAuthenticated={handleAuthenticated}
             onRefreshBootstrap={fetchBootstrapStatus}
           />
@@ -272,6 +321,32 @@ export default function App() {
           </button>
         </div>
       </footer>
+
+      <ChatbotAssistant
+        isOpen={assistantOpen}
+        onToggle={setAssistantOpen}
+        token={token}
+        context={{
+          batch: activeBatch,
+          focusedReviewId,
+          highThreshold: activeHighThreshold,
+        }}
+        pendingPrompt={pendingAssistantPrompt}
+        onConsumePendingPrompt={() => setPendingAssistantPrompt(null)}
+        onOpenBatch={(id) => {
+          void handleOpenBatch(id);
+        }}
+        onAnalysisComplete={(result) => {
+          setActiveBatch(result);
+          setFocusedReviewId(result.reviews[0]?.reviewId ?? null);
+          setActiveHighThreshold(0.68);
+          setActiveTab('results');
+        }}
+        onGoAuth={() => {
+          setAssistantOpen(false);
+          setActiveTab('auth');
+        }}
+      />
     </div>
   );
 }

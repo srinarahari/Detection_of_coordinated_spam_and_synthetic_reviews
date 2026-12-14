@@ -123,3 +123,13 @@ export interface BatchListItem {
   has_ground_truth: number;
   created_at: string;
 }
+
+export interface SampleDatasetMeta {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  rowCount: number;
+  nodeCount: number;
+  fileName: string;
+}

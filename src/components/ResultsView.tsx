@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Download, Search, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronUp, Download, MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
 import type { AnalyzedReview, DetectionBatchResult } from '../types';
 import { BurstTimeline } from './BurstTimeline';
 import { GraphExplorer } from './GraphExplorer';
@@ -9,11 +9,21 @@ interface ResultsViewProps {
   batch: DetectionBatchResult;
   token: string;
   onNewAnalysis: () => void;
+  onFocusedReviewChange?: (reviewId: string | null) => void;
+  onThresholdChange?: (threshold: number) => void;
+  onAskAssistant?: (prompt: string, reviewId?: string) => void;
 }
 
 type ResultsSubTab = 'graph' | 'inspector' | 'fedavg' | 'simulator';
 
-export function ResultsView({ batch, token, onNewAnalysis }: ResultsViewProps) {
+export function ResultsView({
+  batch,
+  token,
+  onNewAnalysis,
+  onFocusedReviewChange,
+  onThresholdChange,
+  onAskAssistant,
+}: ResultsViewProps) {
   const [subTab, setSubTab] = useState<ResultsSubTab>('graph');
   const [highThreshold, setHighThreshold] = useState<number>(0.68);
   const [riskFilter, setRiskFilter] = useState<
@@ -23,6 +33,11 @@ export function ResultsView({ batch, token, onNewAnalysis }: ResultsViewProps) {
   const [expandedReviewId, setExpandedReviewId] = useState<string | null>(
     batch.reviews[0]?.reviewId ?? null
   );
+
+  function selectExpandedReview(nextId: string | null) {
+    setExpandedReviewId(nextId);
+    onFocusedReviewChange?.(nextId);
+  }
 
   const mediumThreshold = Math.min(0.4, highThreshold - 0.1);
 
@@ -151,7 +166,7 @@ export function ResultsView({ batch, token, onNewAnalysis }: ResultsViewProps) {
   }
 
   function handleJumpToReview(reviewId: string) {
-    setExpandedReviewId(reviewId);
+    selectExpandedReview(reviewId);
     setSubTab('inspector');
   }
 
@@ -174,6 +189,20 @@ export function ResultsView({ batch, token, onNewAnalysis }: ResultsViewProps) {
           <h1 className="text-2xl font-bold text-slate-900">{batch.title}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {onAskAssistant && (
+            <button
+              type="button"
+              onClick={() =>
+                onAskAssistant(
+                  `Summarize the key findings, top coordinated clusters, and store node signals in Batch #${batch.batchId}.`
+                )
+              }
+              className="inline-flex items-center gap-2 px-4 py-2 bg-teal-700 text-white text-sm font-medium rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span>Ask AI About Batch</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportCsv}
@@ -267,7 +296,11 @@ export function ResultsView({ batch, token, onNewAnalysis }: ResultsViewProps) {
             max={0.85}
             step={0.01}
             value={highThreshold}
-            onChange={(e) => setHighThreshold(Number(e.target.value))}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              setHighThreshold(val);
+              onThresholdChange?.(val);
+            }}
             className="w-32 accent-teal-700 cursor-pointer"
           />
           <span className="text-xs font-mono font-semibold text-slate-900 w-12 text-right tabular-nums">
@@ -510,11 +543,28 @@ export function ResultsView({ batch, token, onNewAnalysis }: ResultsViewProps) {
                       </span>
                     </h3>
                   </div>
-                  {active.groundTruthLabel !== null && (
-                    <span className="text-xs font-mono text-slate-600">
-                      CSV Ground Truth: {active.groundTruthLabel === 1 ? 'Spam (1)' : 'Genuine (0)'}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-3 shrink-0">
+                    {active.groundTruthLabel !== null && (
+                      <span className="text-xs font-mono text-slate-600">
+                        CSV Ground Truth: {active.groundTruthLabel === 1 ? 'Spam (1)' : 'Genuine (0)'}
+                      </span>
+                    )}
+                    {onAskAssistant && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAskAssistant(
+                            `Explain in detail why review ${active.reviewId} received a ${(active.riskScore * 100).toFixed(1)}% risk score and what its strongest signals mean.`,
+                            active.reviewId
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 text-slate-800 text-xs font-medium rounded-md hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-teal-700" />
+                        <span>Explain with AI</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="space-y-1.5">
@@ -598,7 +648,9 @@ export function ResultsView({ batch, token, onNewAnalysis }: ResultsViewProps) {
                     <tr
                       key={r.reviewId}
                       onClick={() =>
-                        setExpandedReviewId((prev) => (prev === r.reviewId ? null : r.reviewId))
+                        selectExpandedReview(
+                          expandedReviewId === r.reviewId ? null : r.reviewId
+                        )
                       }
                       className={`hover:bg-slate-50/80 cursor-pointer ${
                         isOpen ? 'bg-slate-50' : ''

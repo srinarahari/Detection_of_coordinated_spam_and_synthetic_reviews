@@ -1,0 +1,70 @@
+{% extends 'detector/base.html' %}
+
+{% block title %}Analyze CSV | FedReview Guard{% endblock %}
+
+{% block content %}
+<div class="grid-sidebar">
+    <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem;">
+            <h1 style="margin:0;">Analyze Yelp CSV Batch</h1>
+            <a href="{% url 'detector:sample_csv' %}" class="btn btn-secondary">Download Sample Yelp CSV</a>
+        </div>
+
+        {% if validation_errors %}
+            <div class="alert-error">
+                <strong>Server-Side Validation Errors:</strong>
+                <ul style="margin:0.4rem 0 0 1.2rem; padding:0;">
+                    {% for err in validation_errors %}
+                        <li>{{ err }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+
+        <form method="post" enctype="multipart/form-data">
+            {% csrf_token %}
+            <div class="form-row">
+                <label for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
+                {{ form.title }}
+            </div>
+
+            <div class="form-row" style="background:#f0fdfa; border:1px solid #99f6e4; padding:0.85rem; border-radius:8px;">
+                <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
+                    {{ form.use_demo }}
+                    <span>{{ form.use_demo.label }}</span>
+                </label>
+                <small style="color:#115e59; display:block; margin-top:0.25rem;">
+                    Clearly labeled demonstration dataset containing coordinated 5-star bursts, 1-star attacks, cross-store synthetic reviews, and genuine reviews.
+                </small>
+            </div>
+
+            <div class="form-row">
+                <label for="{{ form.csv_file.id_for_label }}">{{ form.csv_file.label }}</label>
+                {{ form.csv_file }}
+            </div>
+
+            <div class="form-row">
+                <label for="{{ form.csv_text.id_for_label }}">{{ form.csv_text.label }}</label>
+                {{ form.csv_text }}
+            </div>
+
+            <button type="submit" class="btn btn-primary">Run Federated Detection</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <h3 style="margin-top:0;">Required CSV Schema</h3>
+        <p style="font-size:0.85rem; color:#475569;">All rows are validated server-side before analysis:</p>
+        <ul style="font-size:0.85rem; color:#334155; padding-left:1.1rem; line-height:1.7;">
+            <li><span class="mono">review_id</span> (unique ID)</li>
+            <li><span class="mono">reviewer_id</span> (or <span class="mono">user_id</span>)</li>
+            <li><span class="mono">product_id</span> (or <span class="mono">business_id</span>)</li>
+            <li><span class="mono">store_node</span> (federated partition)</li>
+            <li><span class="mono">rating</span> (1–5 or <span class="mono">stars</span>)</li>
+            <li><span class="mono">timestamp</span> (ISO date or <span class="mono">date</span>)</li>
+            <li><span class="mono">review_text</span> (or <span class="mono">text</span>)</li>
+            <li><span class="mono">label</span> (optional 0/1)</li>
+        </ul>
+    </div>
+</div>
+{% endblock %}

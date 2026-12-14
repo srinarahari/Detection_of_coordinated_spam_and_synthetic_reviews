@@ -7,6 +7,65 @@ interface ReviewSimulatorProps {
   token: string;
 }
 
+type SimulatorCategory =
+  | 'active'
+  | 'restaurants'
+  | 'hotels'
+  | 'movies'
+  | 'electronics'
+  | 'clothing';
+
+const SIMULATOR_PRESETS: Record<
+  Exclude<SimulatorCategory, 'active'>,
+  {
+    label: string;
+    productId: string;
+    burstText: string;
+    genuineText: string;
+  }
+> = {
+  restaurants: {
+    label: 'Restaurants',
+    productId: 'B-BellaPasta',
+    burstText:
+      'Truly amazing experience! Best place ever and outstanding service from start to finish. Five stars, will definitely come back!',
+    genuineText:
+      'Stopped in for a quick weekday lunch. The roasted cauliflower soup was nicely spiced and bread arrived warm, though street parking took ten minutes.',
+  },
+  hotels: {
+    label: 'Hotels',
+    productId: 'GrandPlazaHotel',
+    burstText:
+      'Truly amazing stay! Best hotel ever and outstanding hospitality from start to finish. Five stars, will definitely book again!',
+    genuineText:
+      'Checked into a corner king room on the ninth floor. Blackout curtains blocked street light well, though elevator wait times peaked around 11 AM checkout.',
+  },
+  movies: {
+    label: 'Movies',
+    productId: 'SolarDrift2026',
+    burstText:
+      'Absolute masterpiece! Best movie of the year and unforgettable cinema from start to finish. Five stars, must watch immediately!',
+    genuineText:
+      'Stunning wide-format cinematography and tense spacecraft docking sequence. Second act slows down in the lab scenes, yet the synth score carries the mood.',
+  },
+  electronics: {
+    label: 'Electronics',
+    productId: 'AeroBudsProX',
+    burstText:
+      'Truly amazing product! Best earbuds ever and outstanding sound quality from start to finish. Five stars, will definitely buy again!',
+    genuineText:
+      'Active noise cancellation cuts subway rumble effectively and multipoint pairing switches smoothly between my ThinkPad and phone. Foam tips fit better than silicone.',
+  },
+  clothing: {
+    label: 'Clothing',
+    productId: 'MerinoCrewSweater',
+    burstText:
+      'Truly amazing quality! Best sweater ever and perfect fit from start to finish. Five stars, will definitely order again!',
+    genuineText:
+      'Midweight merino knit holds warmth without itching against bare skin. Size medium fits true on broader shoulders and air-dried flat with zero shrinkage.',
+  },
+};
+
 export function ReviewSimulator({ batch, token }: ReviewSimulatorProps) {
   const stores = useMemo(
     () => batch.federatedNodes.map((n) => n.storeNode),
@@ -21,6 +80,7 @@ export function ReviewSimulator({ batch, token }: ReviewSimulatorProps) {
     [batch.reviews]
   );
 
+  const [presetCategory, setPresetCategory] = useState<SimulatorCategory>('active');
   const [reviewerId, setReviewerId] = useState('U-NEW-901');
   const [productId, setProductId] = useState(sampleFlagged?.productId ?? 'B-BellaPasta');
   const [storeNode, setStoreNode] = useState(
@@ -37,33 +97,39 @@ export function ReviewSimulator({ batch, token }: ReviewSimulatorProps) {
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
 
-  function applyBurstPreset() {
+  function applyBurstPreset(cat: SimulatorCategory = presetCategory) {
     setError(null);
     setReviewerId('U-NEW-901');
     if (sampleFlagged) {
-      setProductId(sampleFlagged.productId);
       setStoreNode(sampleFlagged.storeNode);
       setTimestamp(sampleFlagged.timestamp);
       setRating(sampleFlagged.rating);
     }
-    setReviewText(
-      'Truly amazing experience! Best place ever and outstanding service from start to finish. Five stars, will definitely come back!'
-    );
+    if (cat === 'active') {
+      if (sampleFlagged) setProductId(sampleFlagged.productId);
+      setReviewText(SIMULATOR_PRESETS.restaurants.burstText);
+    } else {
+      setProductId(sampleFlagged?.productId ?? SIMULATOR_PRESETS[cat].productId);
+      setReviewText(SIMULATOR_PRESETS[cat].burstText);
+    }
   }
 
-  function applyGenuinePreset() {
+  function applyGenuinePreset(cat: SimulatorCategory = presetCategory) {
     setError(null);
     setReviewerId('U-LOCAL-312');
     if (sampleGenuine) {
-      setProductId(sampleGenuine.productId);
       setStoreNode(sampleGenuine.storeNode);
       const offsetDate = new Date(Date.parse(sampleGenuine.timestamp) + 86_400_000 * 3);
       setTimestamp(offsetDate.toISOString());
     }
     setRating(4);
-    setReviewText(
-      'Stopped in for a quick weekday lunch. The roasted cauliflower soup was nicely spiced and bread arrived warm, though street parking took ten minutes.'
-    );
+    if (cat === 'active') {
+      if (sampleGenuine) setProductId(sampleGenuine.productId);
+      setReviewText(SIMULATOR_PRESETS.restaurants.genuineText);
+    } else {
+      setProductId(sampleGenuine?.productId ?? SIMULATOR_PRESETS[cat].productId);
+      setReviewText(SIMULATOR_PRESETS[cat].genuineText);
+    }
   }
 
   async function handleSimulate(e: React.FormEvent) {
@@ -112,16 +178,33 @@ export function ReviewSimulator({ batch, token }: ReviewSimulatorProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <select
+            aria-label="Simulator Domain Preset"
+            value={presetCategory}
+            onChange={(e) => {
+              const nextCat = e.target.value as SimulatorCategory;
+              setPresetCategory(nextCat);
+              applyBurstPreset(nextCat);
+            }}
+            className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 cursor-pointer whitespace-nowrap"
+          >
+            <option value="active">Domain: Active Batch</option>
+            <option value="restaurants">Domain: Restaurants</option>
+            <option value="hotels">Domain: Hotels</option>
+            <option value="movies">Domain: Movies</option>
+            <option value="electronics">Domain: Electronics</option>
+            <option value="clothing">Domain: Clothing</option>
+          </select>
           <button
             type="button"
-            onClick={applyBurstPreset}
+            onClick={() => applyBurstPreset(presetCategory)}
             className="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             Preset: Coordinated Burst
           </button>
           <button
             type="button"
-            onClick={applyGenuinePreset}
+            onClick={() => applyGenuinePreset(presetCategory)}
             className="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             Preset: Genuine Review

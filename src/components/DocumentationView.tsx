@@ -1,13 +1,24 @@
+import { Download } from 'lucide-react';
+
 export function DocumentationView() {
   return (
     <div className="space-y-8 max-w-4xl">
-      <div className="space-y-2">
-        <h1 className="text-2xl font-bold text-slate-900">
-          Architecture, Algorithms &amp; Project Documentation
-        </h1>
-        <p className="text-sm text-slate-600 leading-relaxed">
-          Technical reference covering the exact implemented architecture, SQLite database schema, algorithm classifications, honest scope assumptions, and demonstration guide for final-year review.
-        </p>
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div className="space-y-2">
+          <h1 className="text-2xl font-bold text-slate-900">
+            Architecture, Algorithms &amp; Project Documentation
+          </h1>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            Technical reference covering the implemented architecture, SQLite schema, algorithm classifications, honest scope assumptions, and the runnable Python + Django + SQLite source package.
+          </p>
+        </div>
+        <a
+          href="/api/download-django-zip"
+          className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 text-white text-sm font-medium rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+        >
+          <Download className="w-4 h-4" />
+          <span>Download Django Project (.zip)</span>
+        </a>
       </div>
 
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}FedReview Guard{% endblock %}</title>
+    <style>
+        body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; background: #f8fafc; color: #0f172a; line-height: 1.55; }
+        header { background: #ffffff; border-bottom: 1px solid #e2e8f0; padding: 0.9rem 1.5rem; }
+        .nav-inner { max-width: 1120px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
+        .brand { font-weight: 700; font-size: 1.05rem; color: #0f172a; text-decoration: none; white-space: nowrap; }
+        nav { display: flex; gap: 1.25rem; align-items: center; flex-wrap: wrap; }
+        nav a { color: #475569; text-decoration: none; font-size: 0.9rem; font-weight: 500; white-space: nowrap; }
+        nav a:hover { color: #0f172a; text-decoration: underline; }
+        main { max-width: 1120px; margin: 2rem auto; padding: 0 1.25rem; }
+        .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 1.5rem; margin-bottom: 1.25rem; }
+        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+        .grid-sidebar { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; align-items: start; }
+        @media (max-width: 820px) { .grid-sidebar { grid-template-columns: 1fr; } }
+        .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
+        .btn { display: inline-block; padding: 0.55rem 1rem; border-radius: 7px; font-size: 0.875rem; font-weight: 600; text-decoration: none; border: 1px solid transparent; cursor: pointer; }
+        .btn-primary { background: #0f172a; color: #ffffff; }
+        .btn-primary:hover { background: #1e293b; }
+        .btn-secondary { background: #ffffff; color: #0f172a; border-color: #cbd5e1; }
+        .btn-danger { background: #ffffff; color: #b91c1c; border-color: #fecaca; padding: 0.35rem 0.65rem; font-size: 0.8rem; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+        th, td { text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+        th { color: #475569; font-weight: 600; font-size: 0.78rem; }
+        .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+        .risk-high { color: #b91c1c; font-weight: 700; }
+        .risk-medium { color: #b45309; font-weight: 700; }
+        .risk-low { color: #15803d; font-weight: 600; }
+        .alert-error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 0.9rem 1rem; border-radius: 8px; margin-bottom: 1rem; font-size: 0.9rem; }
+        .alert-info { background: #f0fdfa; border: 1px solid #99f6e4; color: #115e59; padding: 0.9rem 1rem; border-radius: 8px; margin-bottom: 1rem; font-size: 0.9rem; }
+        input[type="text"], input[type="password"], input[type="email"], textarea, select { width: 100%; box-sizing: border-box; padding: 0.55rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 0.9rem; margin-top: 0.25rem; }
+        .form-row { margin-bottom: 1rem; }
+        label { font-size: 0.85rem; font-weight: 600; color: #334155; }
+        footer { text-align: center; color: #64748b; font-size: 0.82rem; padding: 2rem 1rem; border-top: 1px solid #e2e8f0; background: #ffffff; margin-top: 3rem; }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="nav-inner">
+            <a href="{% url 'detector:home' %}" class="brand">FedReview Guard</a>
+            <nav>
+                <a href="{% url 'detector:home' %}">Overview</a>
+                {% if user.is_authenticated %}
+                    <a href="{% url 'detector:analyze' %}">Analyze CSV</a>
+                    <a href="{% url 'detector:history' %}">History</a>
+                {% endif %}
+                <a href="{% url 'detector:documentation' %}">Documentation</a>
+                <a href="/admin/">Admin</a>
+            </nav>
+            <div style="display:flex; gap:0.6rem; align-items:center;">
+                {% if user.is_authenticated %}
+                    <span class="mono" style="font-size:0.82rem; color:#475569;">{{ user.username }}</span>
+                    <form method="post" action="{% url 'detector:logout' %}" style="margin:0;">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-secondary">Sign Out</button>
+                    </form>
+                {% else %}
+                    <a href="{% url 'detector:login' %}" class="btn btn-primary">Sign In</a>
+                {% endif %}
+            </div>
+        </div>
+    </header>
+
+    <main>
+        {% if messages %}
+            {% for msg in messages %}
+                <div class="alert-info">{{ msg }}</div>
+            {% endfor %}
+        {% endif %}
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer>
+        Final-Year Project &mdash; Federated Detection of Coordinated Spam &amp; Synthetic Reviews (Django + SQLite)
+    </footer>
+</body>
+</html>

@@ -26,7 +26,10 @@ function parseCsvMatrix(csvText: string): string[][] {
   let currentField = '';
   let inQuotes = false;
 
-  const normalized = csvText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const normalized = csvText
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
 
   for (let i = 0; i < normalized.length; i += 1) {
     const ch = normalized[i];

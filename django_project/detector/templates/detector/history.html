@@ -1,0 +1,56 @@
+{% extends 'detector/base.html' %}
+
+{% block title %}History | FedReview Guard{% endblock %}
+
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.25rem;">
+    <div>
+        <h1 style="margin:0;">Your Analysis History</h1>
+        <p style="font-size:0.9rem; color:#475569; margin:0.25rem 0 0 0;">Saved batches stored in SQLite for {{ user.username }}.</p>
+    </div>
+    <a href="{% url 'detector:analyze' %}" class="btn btn-primary">New CSV Analysis</a>
+</div>
+
+<div class="card">
+    {% if batches %}
+    <div style="overflow-x:auto;">
+        <table>
+            <thead>
+                <tr>
+                    <th>Batch Title</th>
+                    <th>Source</th>
+                    <th>Reviews</th>
+                    <th>Flagged</th>
+                    <th>Nodes</th>
+                    <th>Clusters</th>
+                    <th>Created</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for b in batches %}
+                <tr>
+                    <td><strong>{{ b.title }}</strong></td>
+                    <td>{{ b.get_source_type_display }}</td>
+                    <td class="mono">{{ b.total_reviews }}</td>
+                    <td class="mono risk-high">{{ b.flagged_count }}</td>
+                    <td class="mono">{{ b.node_count }}</td>
+                    <td class="mono">{{ b.cluster_count }}</td>
+                    <td class="mono">{{ b.created_at|date:"Y-m-d H:i" }}</td>
+                    <td style="white-space:nowrap;">
+                        <a href="{% url 'detector:results' b.id %}" class="btn btn-secondary" style="padding:0.35rem 0.65rem; font-size:0.8rem;">Inspect</a>
+                        <form method="post" action="{% url 'detector:delete_batch' b.id %}" style="display:inline;">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-danger">Delete</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+        <p style="color:#475569;">No saved analysis batches yet. <a href="{% url 'detector:analyze' %}">Run your first analysis</a>.</p>
+    {% endif %}
+</div>
+{% endblock %}

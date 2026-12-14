@@ -1,0 +1,146 @@
+{% extends 'detector/base.html' %}
+
+{% block title %}Results: {{ batch.title }} | FedReview Guard{% endblock %}
+
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:1rem; margin-bottom:1.25rem;">
+    <div>
+        <div class="mono" style="font-size:0.8rem; color:#64748b;">
+            {{ batch.get_source_type_display }} · Batch #{{ batch.id }} · {{ batch.created_at|date:"Y-m-d H:i" }}
+        </div>
+        <h1 style="margin:0.25rem 0 0 0;">{{ batch.title }}</h1>
+    </div>
+    <a href="{% url 'detector:analyze' %}" class="btn btn-primary">Analyze Another CSV</a>
+</div>
+
+<div class="grid-4" style="margin-bottom:1.25rem;">
+    <div class="card">
+        <div style="font-size:0.8rem; color:#64748b;">Total Reviews</div>
+        <div class="mono" style="font-size:1.6rem; font-weight:700;">{{ batch.total_reviews }}</div>
+    </div>
+    <div class="card">
+        <div style="font-size:0.8rem; color:#64748b;">High Risk Flagged</div>
+        <div class="mono risk-high" style="font-size:1.6rem;">{{ batch.flagged_count }}</div>
+    </div>
+    <div class="card">
+        <div style="font-size:0.8rem; color:#64748b;">Federated Store Nodes</div>
+        <div class="mono" style="font-size:1.6rem; font-weight:700;">{{ batch.node_count }}</div>
+    </div>
+    <div class="card">
+        <div style="font-size:0.8rem; color:#64748b;">Coordinated Clusters</div>
+        <div class="mono" style="font-size:1.6rem; font-weight:700;">{{ batch.cluster_count }}</div>
+    </div>
+</div>
+
+{% if batch.evaluation_json %}
+<div class="card">
+    <h2 style="margin-top:0;">Ground-Truth Evaluation (From CSV Labels)</h2>
+    <p style="font-size:0.85rem; color:#475569;">
+        Computed directly on {{ batch.evaluation_json.labeled_count }} labeled rows at threshold 0.50:
+        <span class="mono">
+            Accuracy: {{ batch.evaluation_json.accuracy }} ·
+            Precision: {{ batch.evaluation_json.precision }} ·
+            Recall: {{ batch.evaluation_json.recall }} ·
+            TP: {{ batch.evaluation_json.true_positives }} / FP: {{ batch.evaluation_json.false_positives }} /
+            TN: {{ batch.evaluation_json.true_negatives }} / FN: {{ batch.evaluation_json.false_negatives }}
+        </span>
+    </p>
+</div>
+{% endif %}
+
+<div class="card">
+    <h2 style="margin-top:0;">Federated Averaging (FedAvg) Store Node Breakdown</h2>
+    <p style="font-size:0.85rem; color:#475569;">
+        Each store node updated its local Logistic Regression weights strictly on its own partition. Global Bias:
+        <span class="mono">{{ batch.global_weights_json.bias }}</span>
+    </p>
+    <div style="overflow-x:auto;">
+        <table>
+            <thead>
+                <tr>
+                    <th>Store Node</th>
+                    <th>Local Reviews</th>
+                    <th>Flagged</th>
+                    <th>Avg Burst</th>
+                    <th>Avg TF-IDF Sim</th>
+                    <th>Weight Delta Norm</th>
+                    <th>Training Mode</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for node in nodes %}
+                <tr>
+                    <td class="mono">{{ node.store_node }}</td>
+                    <td class="mono">{{ node.local_review_count }}</td>
+                    <td class="mono risk-high">{{ node.local_flagged_count }}</td>
+                    <td class="mono">{{ node.avg_burst_score }}</td>
+                    <td class="mono">{{ node.avg_similarity }}</td>
+                    <td class="mono">{{ node.weight_delta_norm }}</td>
+                    <td>{{ node.training_mode }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem;">
+        <h2 style="margin:0;">Explainable Review Signals ({{ reviews.count }})</h2>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+            <a href="?risk=all" class="btn {% if risk_filter == 'all' %}btn-primary{% else %}btn-secondary{% endif %}">All</a>
+            <a href="?risk=High Risk" class="btn {% if risk_filter == 'High Risk' %}btn-primary{% else %}btn-secondary{% endif %}">High Risk</a>
+            <a href="?risk=Medium Risk" class="btn {% if risk_filter == 'Medium Risk' %}btn-primary{% else %}btn-secondary{% endif %}">Medium Risk</a>
+            <a href="?risk=Low Risk" class="btn {% if risk_filter == 'Low Risk' %}btn-primary{% else %}btn-secondary{% endif %}">Low Risk</a>
+            <a href="?risk=clustered" class="btn {% if risk_filter == 'clustered' %}btn-primary{% else %}btn-secondary{% endif %}">Clustered</a>
+        </div>
+    </div>
+
+    <div style="overflow-x:auto;">
+        <table>
+            <thead>
+                <tr>
+                    <th>Review &amp; Target</th>
+                    <th>Store</th>
+                    <th>Score</th>
+                    <th>Cluster</th>
+                    <th>Review Text &amp; Explainable Signals</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in reviews %}
+                <tr>
+                    <td class="mono" style="white-space:nowrap;">
+                        <strong>{{ r.review_id }}</strong><br>
+                        {{ r.reviewer_id }} &rarr; {{ r.product_id }}<br>
+                        Rating: {{ r.rating }}
+                    </td>
+                    <td class="mono">{{ r.store_node }}</td>
+                    <td class="mono">
+                        <span class="{% if r.risk_level == 'High Risk' %}risk-high{% elif r.risk_level == 'Medium Risk' %}risk-medium{% else %}risk-low{% endif %}">
+                            {{ r.risk_level }}<br>{{ r.risk_score }}
+                        </span>
+                    </td>
+                    <td class="mono">
+                        {% if r.cluster_id %}#{{ r.cluster_id }} ({{ r.cluster_size }}){% else %}&mdash;{% endif %}
+                    </td>
+                    <td>
+                        <div style="margin-bottom:0.45rem; color:#1e293b;">{{ r.review_text }}</div>
+                        <ul style="margin:0; padding-left:1.1rem; font-size:0.82rem; color:#475569;">
+                            {% for reason in r.signals_json.plain_reasons %}
+                                <li>{{ reason }}</li>
+                            {% endfor %}
+                        </ul>
+                        <div class="mono" style="font-size:0.76rem; color:#64748b; margin-top:0.4rem;">
+                            {% for c in r.signals_json.contributions %}
+                                {{ c.label }}: +{{ c.contribution }}{% if not forloop.last %} · {% endif %}
+                            {% endfor %}
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
