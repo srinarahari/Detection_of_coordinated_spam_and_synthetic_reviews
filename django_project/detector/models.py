@@ -1,4 +1,4 @@
-"""SQLite models for storing submitted Yelp CSV batches, federated nodes, and review signals."""
+"""SQLite models for storing submitted review CSV batches, federated nodes, and review signals."""
 
 from django.conf import settings
 from django.db import models
@@ -7,7 +7,8 @@ from django.db import models
 class AnalysisBatch(models.Model):
     SOURCE_CHOICES = [
         ('csv_upload', 'Uploaded CSV'),
-        ('demo_yelp', 'Demonstration Yelp Dataset'),
+        ('demo_yelp', 'Demonstration Dataset'),
+        ('url_import', 'Online URL CSV'),
     ]
 
     owner = models.ForeignKey(
@@ -26,6 +27,7 @@ class AnalysisBatch(models.Model):
     has_ground_truth = models.BooleanField(default=False)
     evaluation_json = models.JSONField(null=True, blank=True)
     global_weights_json = models.JSONField()
+    graph_json = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

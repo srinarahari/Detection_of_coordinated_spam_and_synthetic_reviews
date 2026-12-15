@@ -3,6 +3,12 @@
 {% block title %}Results: {{ batch.title }} | FedReview Guard{% endblock %}
 
 {% block content %}
+<div style="margin-bottom:0.75rem; font-size:0.82rem; color:#64748b;">
+    <a href="{% url 'detector:history' %}" style="color:#0f766e; text-decoration:none; font-weight:600;">&larr; Back to History</a>
+    &nbsp;/&nbsp;
+    <span class="mono">Batch #{{ batch.id }}</span>
+</div>
+
 <div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:1rem; margin-bottom:1.25rem;">
     <div>
         <div class="mono" style="font-size:0.8rem; color:#64748b;">
@@ -20,7 +26,7 @@
     </div>
     <div class="card">
         <div style="font-size:0.8rem; color:#64748b;">High Risk Flagged</div>
-        <div class="mono risk-high" style="font-size:1.6rem;">{{ batch.flagged_count }}</div>
+        <div id="js-high-risk-count" class="mono risk-high" style="font-size:1.6rem;">{{ batch.flagged_count }}</div>
     </div>
     <div class="card">
         <div style="font-size:0.8rem; color:#64748b;">Federated Store Nodes</div>
@@ -29,6 +35,17 @@
     <div class="card">
         <div style="font-size:0.8rem; color:#64748b;">Coordinated Clusters</div>
         <div class="mono" style="font-size:1.6rem; font-weight:700;">{{ batch.cluster_count }}</div>
+    </div>
+</div>
+
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
+    <div>
+        <strong style="font-size:0.9rem;">Live Risk Threshold Calibration</strong>
+        <div style="font-size:0.8rem; color:#64748b;">Slide to dynamically reclassify reviews in the inspector table below.</div>
+    </div>
+    <div style="display:flex; align-items:center; gap:0.75rem;">
+        <input id="js-threshold-slider" type="range" min="0.35" max="0.85" step="0.01" value="0.68" style="width:160px;">
+        <span id="js-threshold-label" class="mono" style="font-weight:700; min-width:44px;">68%</span>
     </div>
 </div>
 
@@ -47,6 +64,12 @@
     </p>
 </div>
 {% endif %}
+
+<div class="card">
+    <h2 style="margin-top:0;">Interactive Bipartite Reviewer–Product Graph</h2>
+    <p style="font-size:0.85rem; color:#475569;">Click any reviewer or product node in the SVG graph below to filter the Explainable Review Inspector.</p>
+    <div id="js-bipartite-svg"></div>
+</div>
 
 <div class="card">
     <h2 style="margin-top:0;">Federated Averaging (FedAvg) Store Node Breakdown</h2>
@@ -85,9 +108,41 @@
 </div>
 
 <div class="card">
+    <h2 style="margin-top:0;">What-If Review Simulator (Live Python + JS Scoring)</h2>
+    <p style="font-size:0.85rem; color:#475569;">Test how a hypothetical review would be scored against this batch's trained FedAvg weights.</p>
+    <form id="js-simulator-form" data-batch-id="{{ batch.id }}">
+        <div class="grid-4">
+            <div class="form-row">
+                <label for="sim-reviewer">Reviewer ID</label>
+                <input id="sim-reviewer" type="text" value="U-TEST-1" required>
+            </div>
+            <div class="form-row">
+                <label for="sim-product">Product / Business ID</label>
+                <input id="sim-product" type="text" value="{{ reviews.0.product_id|default:'B-BellaPasta' }}" required>
+            </div>
+            <div class="form-row">
+                <label for="sim-rating">Rating (1–5)</label>
+                <input id="sim-rating" type="number" min="1" max="5" value="5" required>
+            </div>
+            <div class="form-row">
+                <label for="sim-timestamp">ISO Timestamp</label>
+                <input id="sim-timestamp" type="text" value="{{ reviews.0.timestamp|default:'2026-03-14T18:10:00Z' }}" required>
+            </div>
+        </div>
+        <div class="form-row">
+            <label for="sim-text">Candidate Review Text</label>
+            <textarea id="sim-text" rows="2" required>Truly amazing experience! Best place ever and outstanding service. Five stars, will definitely come back!</textarea>
+        </div>
+        <button type="submit" class="btn btn-teal">Score Candidate Review</button>
+    </form>
+    <div id="js-simulator-output" style="display:none; margin-top:1rem;"></div>
+</div>
+
+<div class="card">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem;">
-        <h2 style="margin:0;">Explainable Review Signals ({{ reviews.count }})</h2>
-        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        <h2 style="margin:0;">Explainable Review Signals ({{ reviews|length }})</h2>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+            <input id="js-review-search" type="text" placeholder="Search ID, reviewer, product, text..." style="width:220px; margin-top:0;">
             <a href="?risk=all" class="btn {% if risk_filter == 'all' %}btn-primary{% else %}btn-secondary{% endif %}">All</a>
             <a href="?risk=High Risk" class="btn {% if risk_filter == 'High Risk' %}btn-primary{% else %}btn-secondary{% endif %}">High Risk</a>
             <a href="?risk=Medium Risk" class="btn {% if risk_filter == 'Medium Risk' %}btn-primary{% else %}btn-secondary{% endif %}">Medium Risk</a>
@@ -109,7 +164,7 @@
             </thead>
             <tbody>
                 {% for r in reviews %}
-                <tr>
+                <tr data-review-row="1" data-risk-score="{{ r.risk_score }}" data-search="{{ r.review_id }} {{ r.reviewer_id }} {{ r.product_id }} {{ r.store_node }} {{ r.review_text }}">
                     <td class="mono" style="white-space:nowrap;">
                         <strong>{{ r.review_id }}</strong><br>
                         {{ r.reviewer_id }} &rarr; {{ r.product_id }}<br>
@@ -117,9 +172,10 @@
                     </td>
                     <td class="mono">{{ r.store_node }}</td>
                     <td class="mono">
-                        <span class="{% if r.risk_level == 'High Risk' %}risk-high{% elif r.risk_level == 'Medium Risk' %}risk-medium{% else %}risk-low{% endif %}">
-                            {{ r.risk_level }}<br>{{ r.risk_score }}
+                        <span data-risk-badge="1" class="{% if r.risk_level == 'High Risk' %}risk-high{% elif r.risk_level == 'Medium Risk' %}risk-medium{% else %}risk-low{% endif %}">
+                            {{ r.risk_level }}
                         </span>
+                        <br>{{ r.risk_score }}
                     </td>
                     <td class="mono">
                         {% if r.cluster_id %}#{{ r.cluster_id }} ({{ r.cluster_size }}){% else %}&mdash;{% endif %}
@@ -143,4 +199,7 @@
         </table>
     </div>
 </div>
+
+<script id="js-graph-data" type="application/json">{{ graph_json_data|safe }}</script>
+<script id="js-reviews-data" type="application/json">{{ reviews_json_data|safe }}</script>
 {% endblock %}

@@ -4,22 +4,34 @@
 
 {% block content %}
 <div class="card">
-    <h1 style="margin-top:0;">System Architecture, Schema &amp; Project Documentation</h1>
-    <p style="color:#475569;">Reference documentation for final-year review and viva defense.</p>
+    <h1 style="margin-top:0;">System Architecture, SQL Schema &amp; VS Code Guide</h1>
+    <p style="color:#475569;">Full Python + Django + SQLite + JavaScript edition for final-year review and local execution.</p>
 </div>
 
 <div class="card">
     <h2>01. Architecture &amp; Separation of Concerns</h2>
     <p style="font-size:0.9rem; color:#475569;">
-        <strong>Presentation &amp; Forms:</strong> Django templates and <span class="mono">detector/forms.py</span>.<br>
+        <strong>Presentation &amp; Interactive JS:</strong> Django HTML templates + <span class="mono">detector/static/detector/app.js</span> (live threshold tuning, SVG graph explorer, What-If simulator, AI assistant).<br>
         <strong>Validation:</strong> <span class="mono">detector/csv_validator.py</span> checks schema, rating bounds, and timestamps.<br>
-        <strong>Standalone Algorithm Engine:</strong> <span class="mono">detector/algorithms.py</span> runs independently of Django views and models.<br>
-        <strong>SQLite Storage:</strong> <span class="mono">detector/models.py</span> stores <span class="mono">AnalysisBatch</span>, <span class="mono">FederatedNodeSummary</span>, and <span class="mono">ReviewResult</span> linked to <span class="mono">django.contrib.auth.models.User</span>.
+        <strong>Standalone Algorithm Engine:</strong> <span class="mono">detector/algorithms.py</span> runs TF-IDF, bipartite clustering, FedAvg, and What-If scoring in pure Python.<br>
+        <strong>AI Assistant &amp; URL Import:</strong> <span class="mono">detector/assistant.py</span> summarizes CSVs locally, grounds free public AI answers in SQLite History, and validates HTTPS CSV URLs safely.<br>
+        <strong>SQLite Storage:</strong> <span class="mono">detector/models.py</span> &amp; <span class="mono">schema.sql</span> define <span class="mono">AnalysisBatch</span>, <span class="mono">FederatedNodeSummary</span>, and <span class="mono">ReviewResult</span>.
     </p>
 </div>
 
 <div class="card">
-    <h2>02. Assumptions, Limitations &amp; Future Improvements</h2>
+    <h2>02. Run in VS Code Terminal</h2>
+    <pre class="mono" style="background:#0f172a; color:#f8fafc; padding:1rem; border-radius:8px; overflow-x:auto; font-size:0.82rem;">python -m venv venv
+# Windows PowerShell: venv\Scripts\Activate.ps1  |  Mac/Linux: source venv/bin/activate
+pip install -r requirements.txt
+python manage.py makemigrations detector
+python manage.py migrate
+python manage.py createsuperuser
+python manage.py runserver</pre>
+</div>
+
+<div class="card">
+    <h2>03. Assumptions, Limitations &amp; Future Improvements</h2>
     <ul style="font-size:0.9rem; color:#334155; line-height:1.7;">
         <li><strong>Simulated Federated Nodes:</strong> Store partitions run locally inside one Django process for reproducible student demonstration rather than distributed network sockets.</li>
         <li><strong>Unlabeled Datasets:</strong> When the optional <span class="mono">label</span> column is omitted, local node updates use graph-text consensus calibration and do not fabricate accuracy percentages.</li>

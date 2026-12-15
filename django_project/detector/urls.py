@@ -21,4 +21,11 @@ urlpatterns = [
     path('history/', views.history_view, name='history'),
     path('history/delete/<int:batch_id>/', views.delete_batch_view, name='delete_batch'),
     path('documentation/', views.documentation_view, name='documentation'),
+    # JSON / JS interactive endpoints
+    path('api/sample-csv/', views.sample_csv_preview_api, name='api_sample_csv'),
+    path('api/fetch-csv-url/', views.fetch_csv_url_api, name='api_fetch_csv_url'),
+    path('api/batches/<int:batch_id>/simulate/', views.simulate_review_api, name='api_simulate'),
+    path('api/history/', views.history_list_api, name='api_history'),
+    path('api/assistant/inspect-csv/', views.assistant_inspect_csv_api, name='api_assistant_inspect'),
+    path('api/assistant/chat/', views.assistant_chat_api, name='api_assistant_chat'),
 ]

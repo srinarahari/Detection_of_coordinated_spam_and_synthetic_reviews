@@ -30,6 +30,7 @@ import {
 } from './server/auth.ts';
 import { validateAndParseYelpCsv } from './server/csvParser.ts';
 import { db } from './server/db.ts';
+import { buildFederationStatus } from './server/federation.ts';
 import { SAMPLE_DATASETS, SAMPLE_YELP_CSV, getSampleDataset } from './server/sampleYelpData.ts';
 
 const MAX_REMOTE_CSV_BYTES = 5_000_000;
@@ -686,6 +687,154 @@ async function startServer() {
       .all(req.user!.id);
 
     res.json({ batches: rows });
+  });
+
+  // Federated Learning Node Status, Round Sync Progress & Model Weights Integrity
+  app.get('/api/federation/status', (req, res) => {
+    let currentUser: AuthUser | null = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const decoded = verifySessionToken(authHeader.slice('Bearer '.length).trim());
+      if (decoded) {
+        const row = db
+          .prepare('SELECT id, username, display_name, role FROM users WHERE id = ?')
+          .get(decoded.id) as
+          | { id: number; username: string; display_name: string; role: 'analyst' | 'admin' }
+          | undefined;
+        if (row) {
+          currentUser = {
+            id: row.id,
+            username: row.username,
+            displayName: row.display_name,
+            role: row.role,
+          };
+        }
+      }
+    }
+
+    let requestedBatchId: number | null = null;
+    if (typeof req.query.batchId === 'string' && req.query.batchId.trim().length > 0) {
+      const parsedId = Number(req.query.batchId);
+      if (!Number.isInteger(parsedId) || parsedId <= 0) {
+        res.status(400).json({ error: 'Invalid batchId query parameter.' });
+        return;
+      }
+      requestedBatchId = parsedId;
+    }
+
+    const status = buildFederationStatus(currentUser, requestedBatchId);
+    if (status.error) {
+      res.status(status.error.status).json({ error: status.error.message });
+      return;
+    }
+    res.json(status);
+  });
+
+  // Execute & persist a live FedAvg synchronization round directly from a sample domain
+  app.post('/api/federation/sync-round', requireAuth, (req: AuthenticatedRequest, res) => {
+    const body = req.body as { datasetId?: unknown };
+    const datasetId = typeof body.datasetId === 'string' ? body.datasetId : 'multi_domain';
+    const ds = getSampleDataset(datasetId);
+
+    const parsed = validateAndParseYelpCsv(ds.csvText);
+    if (!parsed.ok) {
+      res.status(400).json({ error: 'Sample dataset validation failed.', details: parsed.errors });
+      return;
+    }
+
+    const result = runFederatedDetection(parsed.rows);
+    const createdAt = new Date().toISOString();
+    const title = `FedAvg Sync Round — ${ds.name}`;
+
+    db.exec('BEGIN');
+    try {
+      const batchInfo = db
+        .prepare(
+          `INSERT INTO analysis_batches (
+            user_id, title, source_type, total_reviews, flagged_count, medium_count,
+            low_count, node_count, cluster_count, has_ground_truth, evaluation_json,
+            global_weights_json, graph_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          req.user!.id,
+          title,
+          'demo_yelp',
+          result.totalReviews,
+          result.flaggedCount,
+          result.mediumCount,
+          result.lowCount,
+          result.nodeCount,
+          result.clusterCount,
+          result.hasGroundTruth ? 1 : 0,
+          result.evaluation ? JSON.stringify(result.evaluation) : null,
+          JSON.stringify(result.globalWeights),
+          JSON.stringify(result.graph),
+          createdAt
+        );
+
+      const batchId = Number(batchInfo.lastInsertRowid);
+
+      const insertNode = db.prepare(
+        `INSERT INTO federated_nodes (
+          batch_id, store_node, local_review_count, local_flagged_count,
+          avg_burst_score, avg_similarity, weight_delta_norm, training_mode, local_weights_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const node of result.federatedNodes) {
+        insertNode.run(
+          batchId,
+          node.storeNode,
+          node.localReviewCount,
+          node.localFlaggedCount,
+          node.avgBurstScore,
+          node.avgSimilarity,
+          node.weightDeltaNorm,
+          node.trainingMode,
+          JSON.stringify(node.localWeights)
+        );
+      }
+
+      const insertReview = db.prepare(
+        `INSERT INTO review_results (
+          batch_id, review_id, reviewer_id, product_id, store_node, rating, timestamp,
+          review_text, ground_truth_label, risk_score, risk_level, cluster_id, cluster_size,
+          burst_window_count, max_tfidf_similarity, synthetic_score, signals_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const rev of result.reviews) {
+        insertReview.run(
+          batchId,
+          rev.reviewId,
+          rev.reviewerId,
+          rev.productId,
+          rev.storeNode,
+          rev.rating,
+          rev.timestamp,
+          rev.reviewText,
+          rev.groundTruthLabel,
+          rev.riskScore,
+          rev.riskLevel,
+          rev.clusterId,
+          rev.clusterSize,
+          rev.burstWindowCount,
+          rev.maxTfidfSimilarity,
+          rev.syntheticScore,
+          JSON.stringify({
+            plainReasons: rev.plainReasons,
+            contributions: rev.contributions,
+            matchedReviewIds: rev.matchedReviewIds,
+          })
+        );
+      }
+
+      db.exec('COMMIT');
+      const status = buildFederationStatus(req.user!, batchId);
+      res.status(201).json(status);
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
   });
 
   // Get single batch detail (owner or admin only)

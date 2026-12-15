@@ -3,12 +3,37 @@
 {% block title %}Analyze CSV | FedReview Guard{% endblock %}
 
 {% block content %}
+<div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.85rem;">
+        <div>
+            <h2 style="margin:0;">Sample Online Review Datasets (6 Domains)</h2>
+            <p style="font-size:0.85rem; color:#475569; margin:0.2rem 0 0 0;">Load any domain into the form below or download its raw CSV file.</p>
+        </div>
+    </div>
+    <div class="grid-3">
+        {% for ds in sample_datasets %}
+        <div style="border:1px solid #e2e8f0; background:#f8fafc; border-radius:8px; padding:0.9rem; display:flex; flex-direction:column; justify-content:space-between; gap:0.65rem;">
+            <div>
+                <div class="mono" style="font-size:0.72rem; color:#0f766e; font-weight:600;">{{ ds.category }}</div>
+                <div style="font-weight:700; font-size:0.95rem; margin:0.2rem 0;">{{ ds.name }}</div>
+                <p style="font-size:0.8rem; color:#475569; margin:0;">{{ ds.description }}</p>
+            </div>
+            <div style="display:flex; gap:0.45rem; align-items:center;">
+                <button type="button" data-load-dataset="{{ ds.id }}" class="btn btn-primary" style="flex:1; padding:0.4rem 0.6rem; font-size:0.78rem;">Load Dataset</button>
+                <a href="{% url 'detector:sample_csv' %}?dataset={{ ds.id }}" class="btn btn-secondary" style="padding:0.4rem 0.6rem; font-size:0.78rem;">CSV</a>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
 <div class="grid-sidebar">
     <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem;">
-            <h1 style="margin:0;">Analyze Yelp CSV Batch</h1>
-            <a href="{% url 'detector:sample_csv' %}" class="btn btn-secondary">Download Sample Yelp CSV</a>
+            <h1 style="margin:0;">Analyze Review CSV Batch</h1>
         </div>
+
+        <div id="js-analyze-notice" style="display:none;"></div>
 
         {% if validation_errors %}
             <div class="alert-error">
@@ -23,24 +48,34 @@
 
         <form method="post" enctype="multipart/form-data">
             {% csrf_token %}
+            {{ form.source_type }}
             <div class="form-row">
                 <label for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
                 {{ form.title }}
             </div>
 
             <div class="form-row" style="background:#f0fdfa; border:1px solid #99f6e4; padding:0.85rem; border-radius:8px;">
-                <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
+                <label for="{{ form.dataset_id.id_for_label }}">{{ form.dataset_id.label }}</label>
+                {{ form.dataset_id }}
+                <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; margin-top:0.6rem;">
                     {{ form.use_demo }}
                     <span>{{ form.use_demo.label }}</span>
                 </label>
-                <small style="color:#115e59; display:block; margin-top:0.25rem;">
-                    Clearly labeled demonstration dataset containing coordinated 5-star bursts, 1-star attacks, cross-store synthetic reviews, and genuine reviews.
-                </small>
             </div>
 
-            <div class="form-row">
-                <label for="{{ form.csv_file.id_for_label }}">{{ form.csv_file.label }}</label>
-                {{ form.csv_file }}
+            <div class="grid-2">
+                <div class="form-row">
+                    <label for="{{ form.csv_file.id_for_label }}">{{ form.csv_file.label }}</label>
+                    {{ form.csv_file }}
+                </div>
+
+                <div class="form-row">
+                    <label for="js-csv-url-input">Import from Public HTTPS CSV URL</label>
+                    <div style="display:flex; gap:0.45rem; align-items:center;">
+                        <input id="js-csv-url-input" type="url" placeholder="https://example.com/reviews.csv" style="flex:1;">
+                        <button id="js-fetch-url-btn" type="button" class="btn btn-secondary" style="margin-top:0.25rem;">Fetch CSV</button>
+                    </div>
+                </div>
             </div>
 
             <div class="form-row">

@@ -4,19 +4,20 @@
 
 {% block content %}
 <div class="card">
-    <p style="font-size:0.8rem; color:#0f766e; font-weight:600; margin-top:0;">Federated Review Integrity Workbench</p>
+    <p style="font-size:0.82rem; color:#0f766e; font-weight:600; margin-top:0;">Federated Review Integrity Workbench (Python + Django + SQLite + JS)</p>
     <h1 style="margin-top:0.25rem;">Federated Detection of Coordinated Spam and Synthetic Reviews with Explainable Graph Signals</h1>
-    <p style="color:#475569; max-width:740px;">
-        This Django + SQLite application analyzes Yelp-formatted review datasets across isolated store nodes without pooling raw user text centrally. It combines TF-IDF text similarity, bipartite reviewer–product burst graphs, Federated Averaging (FedAvg), and explainable Logistic Regression attributions.
+    <p style="color:#475569; max-width:760px;">
+        Analyze multi-category review CSV datasets (Restaurants, Hotels, Movies, Electronics, Clothing, or Mixed) across isolated store nodes without pooling raw user text centrally. Combines TF-IDF text similarity, bipartite reviewer–product burst graphs, Federated Averaging (FedAvg), and explainable Logistic Regression attributions.
     </p>
     <div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-top:1.25rem;">
         {% if user.is_authenticated %}
-            <a href="{% url 'detector:analyze' %}" class="btn btn-primary">Analyze Yelp CSV Batch</a>
+            <a href="{% url 'detector:analyze' %}" class="btn btn-primary">Analyze Review CSV Batch</a>
+            <a href="{% url 'detector:history' %}" class="btn btn-secondary">View Saved History</a>
         {% else %}
             <a href="{% url 'detector:register' %}" class="btn btn-primary">Register Analyst Account</a>
             <a href="{% url 'detector:login' %}" class="btn btn-secondary">Analyst Sign In</a>
         {% endif %}
-        <a href="{% url 'detector:documentation' %}" class="btn btn-secondary">Read Architecture &amp; Assumptions</a>
+        <a href="{% url 'detector:documentation' %}" class="btn btn-secondary">Architecture &amp; SQL Schema</a>
     </div>
 </div>
 

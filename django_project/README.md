@@ -1,8 +1,14 @@
-# FedReview Guard (Python + Django + SQLite)
+# FedReview Guard (Python + Django + SQLite + JavaScript)
 
 Final-year project: **Federated Detection of Coordinated Spam and Synthetic Reviews with Explainable Graph Signals**.
 
-## Run Locally in Visual Studio / VS Code
+## Stack Summary
+- **Backend Framework:** Python 3.11+ & Django 5 (`detector/views.py`, `detector/forms.py`, `detector/urls.py`)
+- **Pure-Python ML & Graph Engine:** `detector/algorithms.py` (TF-IDF, Bipartite BFS Clustering, FedAvg, Logistic Regression, What-If Simulator)
+- **Database & SQL Schema:** SQLite (`db.sqlite3`) defined via Django ORM (`detector/models.py`) and documented in `schema.sql`
+- **Frontend Interactive JavaScript:** `detector/static/detector/app.js` (6-domain sample loader, HTTPS CSV import, live threshold slider, interactive SVG bipartite graph, What-If simulator, and free public AI assistant grounded in History + compact CSV summary)
+
+## Run Locally in VS Code
 
 ```bash
 cd django_project
@@ -26,10 +32,8 @@ python manage.py runserver
 
 Open `http://127.0.0.1:8000/` in your browser (and `http://127.0.0.1:8000/admin/` for Django Admin).
 
-## Verify Standalone Algorithm Module
-
-You can test `detector/algorithms.py` directly without Django:
+## Verify Standalone Python Algorithm Module (Without Django)
 
 ```bash
-python -c "from detector.sample_data import SAMPLE_YELP_CSV; from detector.csv_validator import validate_and_parse_csv; from detector.algorithms import run_federated_detection; rows, errs = validate_and_parse_csv(SAMPLE_YELP_CSV); print(run_federated_detection(rows)['evaluation'])"
+python -c "from detector.sample_data import get_sample_dataset; from detector.csv_validator import validate_and_parse_csv; from detector.algorithms import run_federated_detection; ds = get_sample_dataset('multi_domain'); rows, errs = validate_and_parse_csv(ds['csv_text']); print(ds['name'], run_federated_detection(rows)['evaluation'])"
 ```

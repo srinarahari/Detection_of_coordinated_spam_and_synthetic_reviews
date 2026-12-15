@@ -28,14 +28,36 @@ STOPWORDS = {
 
 SYNTHETIC_TEMPLATE_PHRASES = [
     'truly amazing experience',
+    'truly amazing stay',
+    'truly amazing product',
+    'truly amazing quality',
+    'absolute masterpiece',
     'best place ever',
+    'best hotel ever',
+    'best movie of the year',
+    'best earbuds ever',
+    'best charger ever',
+    'best sweater ever',
+    'best shoes ever',
     'outstanding service',
+    'outstanding hospitality',
+    'outstanding sound quality',
+    'outstanding performance',
+    'outstanding quality',
     'exceeded expectations',
     'will definitely come back',
+    'will definitely book again',
+    'will definitely buy again',
+    'will definitely order again',
+    'must watch immediately',
     'five stars',
     'highly recommend',
     'do not waste your money',
     'worst restaurant in town',
+    'worst hotel in the city',
+    'worst movie ever made',
+    'worst monitor ever sold',
+    'worst jacket ever sold',
     'from start to finish',
 ]
 
@@ -127,6 +149,12 @@ def _build_tfidf_vectors(docs_tokens: list[list[str]]) -> list[dict[str, float]]
         vectors.append(vec)
 
     return vectors
+
+
+def _cosine_sim(vec_a: dict[str, float], vec_b: dict[str, float]) -> float:
+    if len(vec_a) > len(vec_b):
+        vec_a, vec_b = vec_b, vec_a
+    return sum(val * vec_b[term] for term, val in vec_a.items() if term in vec_b)
 
 
 def _train_local_logistic_regression(
@@ -243,7 +271,6 @@ def run_federated_detection(reviews: list[dict]) -> dict:
             reviewer_adj[u].add(v)
             reviewer_adj[v].add(u)
 
-    # Edge rule 1: Co-reviewed >= 2 shared products
     pair_counts: dict[tuple[str, str], int] = defaultdict(int)
     for indices in by_product.values():
         prod_reviewers = sorted({reviews[idx]['reviewer_id'] for idx in indices})
@@ -255,7 +282,6 @@ def run_federated_detection(reviews: list[dict]) -> dict:
         if overlap >= 2:
             add_edge(u, v)
 
-    # Edge rule 2: Synchronized burst on same product with matching rating
     for indices in by_product.values():
         for a in range(len(indices)):
             for b in range(a + 1, len(indices)):
@@ -263,12 +289,10 @@ def run_federated_detection(reviews: list[dict]) -> dict:
                 if abs(timestamps_sec[i] - timestamps_sec[j]) <= burst_window_sec and reviews[i]['rating'] == reviews[j]['rating']:
                     add_edge(reviews[i]['reviewer_id'], reviews[j]['reviewer_id'])
 
-    # Edge rule 3: High cross-review TF-IDF similarity
     for i, j, sim in high_sim_pairs:
         if sim >= 0.65:
             add_edge(reviews[i]['reviewer_id'], reviews[j]['reviewer_id'])
 
-    # BFS Connected Components for Coordinated Clusters
     reviewer_cluster_id: dict[str, int] = {}
     cluster_sizes: dict[int, int] = {}
     next_cluster = 1
@@ -308,7 +332,6 @@ def run_federated_detection(reviews: list[dict]) -> dict:
             round(rapid_feat, 4),
         ])
 
-    # Federated Averaging (FedAvg) partitioned strictly by store_node
     by_store: dict[str, list[int]] = defaultdict(list)
     for idx, r in enumerate(reviews):
         by_store[r['store_node']].append(idx)
@@ -441,6 +464,64 @@ def run_federated_detection(reviews: list[dict]) -> dict:
             'contributions': contributions,
         })
 
+    # Bipartite graph nodes & edges for SVG rendering in JS
+    reviewer_risks: dict[str, list[float]] = defaultdict(list)
+    product_risks: dict[str, list[float]] = defaultdict(list)
+    for rev in analyzed_reviews:
+        reviewer_risks[rev['reviewer_id']].append(rev['risk_score'])
+        product_risks[rev['product_id']].append(rev['risk_score'])
+
+    sorted_reviewers = sorted(
+        reviewer_risks.keys(),
+        key=lambda rid: max(reviewer_risks[rid]),
+        reverse=True,
+    )[:28]
+    sorted_products = sorted(
+        product_risks.keys(),
+        key=lambda pid: max(product_risks[pid]),
+        reverse=True,
+    )[:14]
+    kept_reviewers = set(sorted_reviewers)
+    kept_products = set(sorted_products)
+
+    graph_nodes = []
+    for idx, rid in enumerate(sorted_reviewers):
+        avg_r = sum(reviewer_risks[rid]) / len(reviewer_risks[rid])
+        graph_nodes.append({
+            'id': f"R:{rid}",
+            'label': rid,
+            'kind': 'reviewer',
+            'cluster_id': reviewer_cluster_id.get(rid),
+            'avg_risk': round(avg_r, 3),
+            'x': 150,
+            'y': round(45 + idx * (350 / max(1, len(sorted_reviewers))), 1),
+        })
+    for idx, pid in enumerate(sorted_products):
+        avg_p = sum(product_risks[pid]) / len(product_risks[pid])
+        graph_nodes.append({
+            'id': f"P:{pid}",
+            'label': pid,
+            'kind': 'product',
+            'cluster_id': None,
+            'avg_risk': round(avg_p, 3),
+            'x': 570,
+            'y': round(55 + idx * (330 / max(1, len(sorted_products))), 1),
+        })
+
+    graph_edges = []
+    seen_edges = set()
+    for rev in analyzed_reviews:
+        if rev['reviewer_id'] in kept_reviewers and rev['product_id'] in kept_products:
+            ek = (rev['reviewer_id'], rev['product_id'])
+            if ek not in seen_edges:
+                seen_edges.add(ek)
+                graph_edges.append({
+                    'source': f"R:{rev['reviewer_id']}",
+                    'target': f"P:{rev['product_id']}",
+                    'risk_score': rev['risk_score'],
+                    'is_burst': rev['burst_window_count'] >= 2,
+                })
+
     federated_nodes = []
     for node in node_updates:
         idxs = node['indices']
@@ -489,5 +570,101 @@ def run_federated_detection(reviews: list[dict]) -> dict:
             'feature_names': FEATURE_LABELS,
         },
         'federated_nodes': federated_nodes,
+        'graph': {
+            'nodes': graph_nodes,
+            'edges': graph_edges,
+        },
         'reviews': analyzed_reviews,
+    }
+
+
+def score_candidate_against_batch(
+    candidate: dict,
+    existing_reviews: list[dict],
+    global_weights: dict,
+) -> dict:
+    """Score a single What-If review against an existing batch using its trained FedAvg weights."""
+    all_texts = [r['review_text'] for r in existing_reviews] + [candidate['review_text']]
+    vectors = _build_tfidf_vectors([_tokenize(t) for t in all_texts])
+    cand_vec = vectors[-1]
+
+    max_sim = 0.0
+    matched_ids = []
+    for idx, existing in enumerate(existing_reviews):
+        sim = round(_cosine_sim(cand_vec, vectors[idx]), 4)
+        if sim > max_sim:
+            max_sim = sim
+        if sim >= 0.55:
+            matched_ids.append(existing['review_id'])
+
+    syn_score, lex_div, phrase_hits = _compute_synthetic_score(candidate['review_text'])
+    cand_ts = _parse_iso_seconds(candidate['timestamp'])
+    burst_window_sec = 30 * 60
+    cand_rating = float(candidate['rating'])
+
+    burst_count = 1
+    existing_cluster_id = None
+    existing_cluster_size = 1
+    rapid_count = 1
+
+    for r in existing_reviews:
+        r_ts = _parse_iso_seconds(r['timestamp'])
+        if r['product_id'] == candidate['product_id']:
+            rr = float(r['rating'])
+            same_polarity = (cand_rating >= 4 and rr >= 4) or (cand_rating <= 2 and rr <= 2) or (cand_rating == 3 and rr == 3)
+            if abs(cand_ts - r_ts) <= burst_window_sec and same_polarity:
+                burst_count += 1
+        if r['reviewer_id'] == candidate['reviewer_id']:
+            if abs(cand_ts - r_ts) <= 45 * 60:
+                rapid_count += 1
+            if r.get('cluster_id'):
+                existing_cluster_id = r['cluster_id']
+                existing_cluster_size = max(existing_cluster_size, r.get('cluster_size', 1))
+
+    burst_feat = round(_clamp((burst_count - 1) / 3.0, 0.0, 1.0), 4)
+    cluster_feat = round(_clamp((existing_cluster_size - 1) / 3.0, 0.0, 1.0), 4) if existing_cluster_size >= 2 else 0.0
+    polarized_feat = 1.0 if cand_rating in (1.0, 5.0) else 0.0
+    rapid_feat = round(_clamp((rapid_count - 1) / 2.0, 0.0, 1.0), 4) if rapid_count >= 2 else 0.0
+
+    features = [burst_feat, cluster_feat, round(max_sim, 4), round(syn_score, 4), polarized_feat, rapid_feat]
+    weights = global_weights.get('weights', BASE_WEIGHTS)
+    bias = float(global_weights.get('bias', BASE_BIAS))
+
+    z = bias
+    contributions = []
+    for idx, (w, xi) in enumerate(zip(weights, features)):
+        contrib = round(float(w) * xi, 4)
+        z += contrib
+        contributions.append({
+            'label': FEATURE_LABELS[idx],
+            'normalized_value': xi,
+            'weight': float(w),
+            'contribution': contrib,
+        })
+
+    risk_score = round(_sigmoid(z), 4)
+    risk_level = 'High Risk' if risk_score >= 0.68 else ('Medium Risk' if risk_score >= 0.40 else 'Low Risk')
+
+    reasons = []
+    if burst_count >= 2:
+        reasons.append(f"Synchronized timing burst: {burst_count} matching-polarity reviews on {candidate['product_id']} within 30 minutes.")
+    if existing_cluster_id:
+        reasons.append(f"Reviewer belongs to coordinated Cluster #{existing_cluster_id} ({existing_cluster_size} accounts).")
+    if max_sim >= 0.55:
+        reasons.append(f"High TF-IDF text similarity ({max_sim:.2f}) with {', '.join(matched_ids[:3])}.")
+    if phrase_hits >= 1 or syn_score >= 0.40:
+        reasons.append(f"Synthetic template markers detected ({phrase_hits} generic phrase(s), lexical diversity {lex_div:.2f}).")
+    if rapid_count >= 2:
+        reasons.append(f"Rapid account activity: {rapid_count} reviews within 45 minutes.")
+    if not reasons:
+        reasons.append("No burst timing, cluster overlap, or high template duplication detected.")
+
+    return {
+        'risk_score': risk_score,
+        'risk_level': risk_level,
+        'burst_window_count': burst_count,
+        'max_tfidf_similarity': round(max_sim, 4),
+        'synthetic_score': round(syn_score, 4),
+        'plain_reasons': reasons,
+        'contributions': contributions,
     }
